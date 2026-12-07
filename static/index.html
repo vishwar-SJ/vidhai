@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vidhai — Plant Leaf Disease Detection</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"></span>
+        <div>
+          <h1 class="brand-name">vidhai</h1>
+          <p class="brand-tagline">Plant Leaf Disease Scanner &amp; Preventive Guide</p>
+        </div>
+      </div>
+      <div id="model-badge" class="status-pill">Loading model...</div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Upload & Scan Section -->
+    <section class="card upload-card">
+      <div class="upload-header">
+        <h2>Upload a Leaf Image</h2>
+        <p>Upload a clear photo of a plant leaf. <strong>vidhai</strong> scans the leaf, annotates diseased regions,
+          identifies the condition, and lists preventive measures.</p>
+      </div>
+
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload leaf image">
+        <input id="file-input" type="file" accept="image/*" hidden />
+        <div id="dropzone-empty" class="dropzone-empty">
+          <div class="upload-icon"></div>
+          <p class="dropzone-title">Drag &amp; drop a leaf image here, or <span class="link-text">browse files</span>
+          </p>
+          <p class="dropzone-hint">Supports JPG, PNG, WebP (up to 15 MB)</p>
+        </div>
+
+        <div id="preview-wrapper" class="preview-wrapper hidden">
+          <div class="scanner-box">
+            <img id="preview-img" alt="Selected leaf preview" />
+            <div id="scan-beam" class="scan-beam hidden"></div>
+          </div>
+          <div class="preview-actions">
+            <span id="file-name" class="file-name"></span>
+            <div class="action-buttons">
+              <button id="change-btn" type="button" class="btn btn-secondary">Choose Another</button>
+              <button id="scan-btn" type="button" class="btn btn-primary">Scan Leaf</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="samples-bar" class="samples-bar hidden">
+        <span class="samples-label">Try a sample leaf:</span>
+        <div id="samples-list" class="samples-list"></div>
+      </div>
+
+      <div id="error-box" class="error-box hidden" role="alert"></div>
+    </section>
+
+    <!-- Results Section -->
+    <section id="results-section" class="results-grid hidden">
+      <!-- Annotated Image Viewer -->
+      <div class="card viewer-card">
+        <div class="card-header-row">
+          <h3>Leaf Scan &amp; Annotation</h3>
+          <div class="view-tabs" role="tablist">
+            <button class="tab-btn active" data-view="annotated" type="button">Annotated</button>
+            <button class="tab-btn" data-view="heatmap" type="button">Heatmap</button>
+            <button class="tab-btn" data-view="original" type="button">Original</button>
+          </div>
+        </div>
+
+        <div class="annotated-frame">
+          <img id="result-image" alt="Annotated leaf scan" />
+        </div>
+
+        <div class="viewer-footer">
+          <span id="region-summary" class="region-summary"></span>
+          <a id="download-btn" class="btn btn-secondary btn-sm" download="vidhai_annotated_leaf.jpg" href="#">
+            Download Annotated Image
+          </a>
+        </div>
+      </div>
+
+      <!-- Diagnosis & Preventive Measures -->
+      <div class="card diagnosis-card">
+        <div class="diagnosis-top">
+          <span id="health-badge" class="health-badge"></span>
+          <span id="confidence-pill" class="confidence-pill"></span>
+        </div>
+
+        <h2 id="disease-title" class="disease-title"></h2>
+        <p id="crop-subtitle" class="crop-subtitle"></p>
+
+        <div class="meta-grid">
+          <div class="meta-item">
+            <span class="meta-label">Pathogen Type</span>
+            <strong id="pathogen-type"></strong>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Pathogen / Cause</span>
+            <strong id="pathogen-name"></strong>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Severity</span>
+            <strong id="severity-level"></strong>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Affected Area</span>
+            <strong id="affected-area"></strong>
+          </div>
+        </div>
+
+        <p id="disease-summary" class="disease-summary"></p>
+
+        <div class="info-block preventive-block">
+          <h3>Preventive Measures</h3>
+          <ul id="preventive-list" class="bullet-list"></ul>
+        </div>
+
+        <div class="info-block">
+          <h3>Observed Symptoms</h3>
+          <ul id="symptoms-list" class="bullet-list"></ul>
+        </div>
+
+        <div class="info-block">
+          <h3>Recommended Management / Treatment</h3>
+          <ul id="treatment-list" class="bullet-list"></ul>
+        </div>
+
+        <div class="info-block">
+          <h3>Top Predictions</h3>
+          <div id="top-predictions" class="predictions-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <span><strong>vidhai</strong> — Powered by MobileNetV3-Large &amp; Grad-CAM Lesion Annotation on
+        PlantVillage</span>
+    </div>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+
+</html>

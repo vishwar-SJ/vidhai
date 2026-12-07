@@ -1,0 +1,20 @@
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.env
+
+# Raw PlantVillage dataset (800+ MB; downloaded via scripts/download_dataset.py)
+data/
+
+# Intermediate evaluation cache
+models/.eval_cache.json
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
