@@ -1,13 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api/index"
-    }
-  ],
   "functions": {
-    "api/index.py": {
+    "src/app.py": {
       "maxDuration": 60,
       "excludeFiles": "{data,scripts,.git,.venv,venv}/**|models/vidhai_mobilenetv3.pth|models/.eval_cache.json"
     }
