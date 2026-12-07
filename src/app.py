@@ -33,18 +33,23 @@ STATE: dict = {
 }
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    STATE["device"] = device
-    if MODEL_PATH.exists():
+def ensure_model_loaded() -> None:
+    """Load the model checkpoint and metrics once into STATE (idempotent)."""
+    if STATE["model"] is None and MODEL_PATH.exists():
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        STATE["device"] = device
         model, class_names, img_size = load_checkpoint(MODEL_PATH, device=device)
         STATE["model"] = model
         STATE["class_names"] = class_names
         STATE["img_size"] = img_size
-    if METRICS_PATH.exists():
+    if STATE["metrics"] is None and METRICS_PATH.exists():
         with open(METRICS_PATH, "r", encoding="utf-8") as f:
             STATE["metrics"] = json.load(f)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    ensure_model_loaded()
     yield
 
 
@@ -61,6 +66,7 @@ async def index() -> FileResponse:
 @app.get("/api/health")
 async def health() -> JSONResponse:
     """Report service and trained model readiness."""
+    ensure_model_loaded()
     metrics = STATE.get("metrics") or {}
     return JSONResponse({
         "status": "ok",
@@ -92,6 +98,7 @@ async def list_samples() -> JSONResponse:
 @app.post("/api/analyze")
 async def analyze(file: UploadFile = File(...)) -> JSONResponse:
     """Scan an uploaded leaf image, annotate diseased regions, and return preventive measures."""
+    ensure_model_loaded()
     if STATE["model"] is None:
         raise HTTPException(
             status_code=503,

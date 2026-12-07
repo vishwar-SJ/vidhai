@@ -1,0 +1,11 @@
+# Exclude raw PlantVillage dataset and training scripts from Vercel uploads
+data/
+scripts/
+__pycache__/
+*.py[cod]
+.git/
+.venv/
+venv/
+models/.eval_cache.json
+PROJECT_DOCUMENTATION.md
+requirements-train.txt
