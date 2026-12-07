@@ -1,4 +1,4 @@
-# Exclude raw PlantVillage dataset and training scripts from Vercel uploads
+# Exclude raw dataset, PyTorch checkpoint, and training scripts from Vercel bundle
 data/
 scripts/
 __pycache__/
@@ -7,5 +7,7 @@ __pycache__/
 .venv/
 venv/
 models/.eval_cache.json
+models/vidhai_mobilenetv3.pth
 PROJECT_DOCUMENTATION.md
+README.md
 requirements-train.txt

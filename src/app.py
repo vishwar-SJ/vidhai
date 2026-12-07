@@ -7,7 +7,6 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import torch
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,32 +15,24 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.annotator import analyze_leaf_image
-from src.model import load_checkpoint
+from src.annotator import analyze_leaf_image, load_onnx_bundle
 
-MODEL_PATH = PROJECT_ROOT / "models" / "vidhai_mobilenetv3.pth"
+ONNX_PATH = PROJECT_ROOT / "models" / "vidhai_features.onnx"
+CLASSIFIER_PATH = PROJECT_ROOT / "models" / "vidhai_classifier.npz"
 METRICS_PATH = PROJECT_ROOT / "models" / "training_metrics.json"
 STATIC_DIR = PROJECT_ROOT / "static"
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 
 STATE: dict = {
-    "model": None,
-    "class_names": [],
-    "img_size": 224,
-    "device": "cpu",
+    "bundle": None,
     "metrics": None,
 }
 
 
 def ensure_model_loaded() -> None:
-    """Load the model checkpoint and metrics once into STATE (idempotent)."""
-    if STATE["model"] is None and MODEL_PATH.exists():
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        STATE["device"] = device
-        model, class_names, img_size = load_checkpoint(MODEL_PATH, device=device)
-        STATE["model"] = model
-        STATE["class_names"] = class_names
-        STATE["img_size"] = img_size
+    """Load ONNX model bundle and metrics once into STATE (idempotent)."""
+    if STATE["bundle"] is None and ONNX_PATH.exists() and CLASSIFIER_PATH.exists():
+        STATE["bundle"] = load_onnx_bundle(ONNX_PATH, CLASSIFIER_PATH)
     if STATE["metrics"] is None and METRICS_PATH.exists():
         with open(METRICS_PATH, "r", encoding="utf-8") as f:
             STATE["metrics"] = json.load(f)
@@ -67,12 +58,13 @@ async def index() -> FileResponse:
 async def health() -> JSONResponse:
     """Report service and trained model readiness."""
     ensure_model_loaded()
+    bundle = STATE["bundle"]
     metrics = STATE.get("metrics") or {}
     return JSONResponse({
         "status": "ok",
         "brand": "vidhai",
-        "model_loaded": STATE["model"] is not None,
-        "num_classes": len(STATE["class_names"]),
+        "model_loaded": bundle is not None,
+        "num_classes": len(bundle.class_names) if bundle is not None else 0,
         "test_accuracy": metrics.get("test_accuracy"),
         "architecture": metrics.get("architecture", "MobileNetV3-Large"),
     })
@@ -99,10 +91,10 @@ async def list_samples() -> JSONResponse:
 async def analyze(file: UploadFile = File(...)) -> JSONResponse:
     """Scan an uploaded leaf image, annotate diseased regions, and return preventive measures."""
     ensure_model_loaded()
-    if STATE["model"] is None:
+    if STATE["bundle"] is None:
         raise HTTPException(
             status_code=503,
-            detail="Trained model checkpoint not found. Run scripts/train_model.py first.",
+            detail="Trained model artifacts not found. Run scripts/train_model.py and scripts/export_onnx.py first.",
         )
 
     if file.content_type and not file.content_type.startswith("image/"):
@@ -117,10 +109,7 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
     try:
         result = analyze_leaf_image(
             image_bytes=raw_bytes,
-            model=STATE["model"],
-            class_names=STATE["class_names"],
-            img_size=STATE["img_size"],
-            device=STATE["device"],
+            bundle=STATE["bundle"],
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not process image: {exc}") from exc

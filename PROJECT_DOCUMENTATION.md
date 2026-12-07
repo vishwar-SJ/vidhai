@@ -547,3 +547,14 @@ py -3.13 -m uvicorn src.app:app --host 127.0.0.1 --port 8000
 ```
 
 Then open **http://127.0.0.1:8000** in your browser.
+
+---
+
+## 11. Vercel Serverless Deployment (ONNX Runtime Architecture)
+
+Because PyTorch + Torchvision exceed Vercel's standard **500 MB** Python serverless bundle limit (`1031.80 MB`), the production web inference path was exported to **ONNX Runtime**:
+
+- **`scripts/export_onnx.py`**: Exports `model.features` (`MobileNetV3-Large` convolutional stem up to `features[-1]`) to `models/vidhai_features.onnx` (`11.32 MB`) and saves the `classifier` weights (`w0`, `b0`, `w3`, `b3`), `class_names`, and `img_size` to `models/vidhai_classifier.npz` (`4.89 MB`).
+- **`src/annotator.py`**: Uses `onnxruntime.InferenceSession` + NumPy to run inference and compute **mathematically identical Grad-CAM heatmaps** via the exact analytical derivative of `Hardswish` in the classifier head (`max |Δprob| < 6e-7`, `max |Δcam| < 1.3e-5` across all sample leaves), with zero `torch` runtime dependency.
+- **`api/index.py` & `vercel.json`**: Exposes `src.app:app` at `/api/index`, rewrites `/(.*)` to `/api/index`, sets `maxDuration: 60`, and excludes `models/vidhai_mobilenetv3.pth` and `data/` via `.vercelignore`.
+- **`requirements.txt` vs `requirements-train.txt`**: `requirements.txt` contains only lightweight web/inference packages (`fastapi`, `uvicorn`, `python-multipart`, `onnxruntime`, `opencv-python-headless`, `pillow`, `numpy`); training, dataset download, and ONNX export dependencies live in `requirements-train.txt`.

@@ -1,19 +1,56 @@
-"""Disease classification, Grad-CAM explainability, and visual lesion annotation."""
+"""Disease classification, Grad-CAM explainability, and visual lesion annotation (ONNX Runtime)."""
 
 from __future__ import annotations
 
 import base64
 import io
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
-import torch
-import torch.nn.functional as F
+import onnxruntime as ort
 from PIL import Image
 
 from src.disease_info import get_disease_info
-from src.model import get_eval_transform, get_target_conv_layer
+
+IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+
+@dataclass
+class OnnxClassifierBundle:
+    """Loaded ONNX convolutional stem + NumPy MobileNetV3 classifier head."""
+
+    session: ort.InferenceSession
+    class_names: list[str]
+    img_size: int
+    w0: np.ndarray
+    b0: np.ndarray
+    w3: np.ndarray
+    b3: np.ndarray
+
+
+def load_onnx_bundle(onnx_path: Path, classifier_path: Path) -> OnnxClassifierBundle:
+    """Load ONNX feature extractor and classifier weights for fast CPU inference."""
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 2
+    session = ort.InferenceSession(
+        str(onnx_path),
+        sess_options=opts,
+        providers=["CPUExecutionProvider"],
+    )
+    npz = np.load(classifier_path, allow_pickle=False)
+    return OnnxClassifierBundle(
+        session=session,
+        class_names=[str(c) for c in npz["class_names"].tolist()],
+        img_size=int(npz["img_size"][0]),
+        w0=npz["w0"].astype(np.float32),
+        b0=npz["b0"].astype(np.float32),
+        w3=npz["w3"].astype(np.float32),
+        b3=npz["b3"].astype(np.float32),
+    )
 
 
 def _encode_jpeg_data_url(bgr_img: np.ndarray, quality: int = 92) -> str:
@@ -36,41 +73,44 @@ def _resize_for_display(rgb_img: np.ndarray, max_dim: int = 768) -> np.ndarray:
     return rgb_img.copy()
 
 
-def _compute_gradcam(
-    model: torch.nn.Module,
-    input_tensor: torch.Tensor,
-    target_idx: int,
+def _preprocess_image(pil_img: Image.Image, img_size: int) -> np.ndarray:
+    """Resize and ImageNet-normalize a PIL RGB image into a [1, 3, H, W] float32 array."""
+    resized = pil_img.resize((img_size, img_size), Image.Resampling.BILINEAR)
+    arr = np.asarray(resized, dtype=np.float32) / 255.0
+    arr = (arr - IMAGENET_MEAN) / IMAGENET_STD
+    return np.transpose(arr, (2, 0, 1))[None, ...]
+
+
+def _compute_predictions_and_gradcam(
+    bundle: OnnxClassifierBundle,
+    input_tensor: np.ndarray,
     out_w: int,
     out_h: int,
-) -> np.ndarray:
-    """Compute normalized [0, 1] Grad-CAM heatmap for target_idx."""
-    activations: list[torch.Tensor] = []
-    gradients: list[torch.Tensor] = []
-    target_layer = get_target_conv_layer(model)
+) -> tuple[np.ndarray, int, np.ndarray]:
+    """Run ONNX feature extraction + classifier logits and exact Grad-CAM heatmap."""
+    act = bundle.session.run(["features"], {"input": input_tensor})[0][0]  # [960, 7, 7]
+    pooled = act.mean(axis=(1, 2))  # Global average pooling -> [960]
 
-    def fwd_hook(_module: torch.nn.Module, _inp: Any, output: torch.Tensor) -> None:
-        activations.append(output.detach())
+    # MobileNetV3 classifier: Linear(960->1280) -> Hardswish -> Linear(1280->38)
+    z1 = pooled @ bundle.w0.T + bundle.b0
+    h1 = z1 * np.clip(z1 + 3.0, 0.0, 6.0) / 6.0
+    logits = h1 @ bundle.w3.T + bundle.b3
 
-    def bwd_hook(_module: torch.nn.Module, _grad_in: Any, grad_out: tuple[torch.Tensor, ...]) -> None:
-        gradients.append(grad_out[0].detach())
+    shifted = logits - np.max(logits)
+    exp_logits = np.exp(shifted)
+    probs = exp_logits / np.sum(exp_logits)
+    pred_idx = int(np.argmax(probs))
 
-    h_fwd = target_layer.register_forward_hook(fwd_hook)
-    h_bwd = target_layer.register_full_backward_hook(bwd_hook)
+    # Exact chain-rule gradient of logits[pred_idx] w.r.t. pooled features
+    hw_grad = np.where(
+        z1 <= -3.0,
+        0.0,
+        np.where(z1 >= 3.0, 1.0, (2.0 * z1 + 3.0) / 6.0),
+    ).astype(np.float32)
+    d_z1 = bundle.w3[pred_idx] * hw_grad
+    weights = (bundle.w0.T @ d_z1)[:, None, None]  # [960, 1, 1]
 
-    try:
-        model.zero_grad(set_to_none=True)
-        logits = model(input_tensor)
-        score = logits[0, target_idx]
-        score.backward()
-    finally:
-        h_fwd.remove()
-        h_bwd.remove()
-
-    act = activations[0][0]      # [C, H, W]
-    grad = gradients[0][0]       # [C, H, W]
-    weights = grad.mean(dim=(1, 2), keepdim=True)
-    cam = torch.relu((weights * act).sum(dim=0)).cpu().numpy()
-
+    cam = np.maximum((weights * act).sum(axis=0), 0.0)
     if cam.max() > 1e-8:
         cam = (cam - cam.min()) / (cam.max() - cam.min() + 1e-8)
     else:
@@ -78,7 +118,7 @@ def _compute_gradcam(
 
     cam_resized = cv2.resize(cam.astype(np.float32), (out_w, out_h), interpolation=cv2.INTER_CUBIC)
     cam_resized = np.clip(cam_resized, 0.0, 1.0)
-    return cam_resized
+    return probs, pred_idx, cam_resized
 
 
 def _extract_lesion_boxes(
@@ -230,7 +270,7 @@ def _render_annotations(
         )
         return annotated, heatmap_overlay
 
-    # Subtle translucent highlight inside Grad-CAM focus area (> 0.40)
+    # Subtle translucent highlight inside Grad-CAM focus area (> 0.35)
     focus_mask = np.clip((cam - 0.35) / 0.65, 0.0, 1.0)
     tint = np.zeros_like(annotated, dtype=np.uint8)
     tint[:, :] = (40, 65, 235)  # warm crimson/orange tint in BGR
@@ -273,10 +313,7 @@ def _render_annotations(
 
 def analyze_leaf_image(
     image_bytes: bytes,
-    model: torch.nn.Module,
-    class_names: list[str],
-    img_size: int = 224,
-    device: str = "cpu",
+    bundle: OnnxClassifierBundle,
 ) -> dict[str, Any]:
     """Run disease classification, Grad-CAM localization, and visual annotation."""
     pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
@@ -284,21 +321,16 @@ def analyze_leaf_image(
     bgr_display = cv2.cvtColor(rgb_display, cv2.COLOR_RGB2BGR)
     disp_h, disp_w = bgr_display.shape[:2]
 
-    transform = get_eval_transform(img_size)
-    input_tensor = transform(pil_img).unsqueeze(0).to(device)
-    input_tensor.requires_grad_(True)
+    input_tensor = _preprocess_image(pil_img, bundle.img_size)
+    probs, pred_idx, cam = _compute_predictions_and_gradcam(bundle, input_tensor, disp_w, disp_h)
 
-    with torch.no_grad():
-        logits = model(input_tensor)
-        probs = F.softmax(logits, dim=1)[0]
+    k = min(3, len(bundle.class_names))
+    top_indices = np.argsort(probs)[::-1][:k]
+    top_probs = probs[top_indices]
 
-    top_probs, top_indices = torch.topk(probs, k=min(3, len(class_names)))
-    pred_idx = int(top_indices[0].item())
-    pred_class = class_names[pred_idx]
-    confidence = float(top_probs[0].item())
-
+    pred_class = bundle.class_names[pred_idx]
+    confidence = float(probs[pred_idx])
     info = get_disease_info(pred_class)
-    cam = _compute_gradcam(model, input_tensor, pred_idx, disp_w, disp_h)
 
     boxes = [] if info["is_healthy"] else _extract_lesion_boxes(cam, bgr_display)
     annotated_bgr, heatmap_bgr = _render_annotations(
@@ -312,7 +344,7 @@ def analyze_leaf_image(
 
     top_predictions = []
     for p, idx in zip(top_probs.tolist(), top_indices.tolist()):
-        cname = class_names[idx]
+        cname = bundle.class_names[idx]
         cinfo = get_disease_info(cname)
         top_predictions.append({
             "class_key": cname,

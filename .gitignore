@@ -18,3 +18,5 @@ models/.eval_cache.json
 Thumbs.db
 .vscode/
 .idea/
+
+.vercel

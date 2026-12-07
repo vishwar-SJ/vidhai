@@ -9,7 +9,7 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 60,
-      "includeFiles": "{models/**,src/**,static/**}"
+      "excludeFiles": "{data,scripts,.git,.venv,venv}/**|models/vidhai_mobilenetv3.pth|models/.eval_cache.json"
     }
   }
 }
